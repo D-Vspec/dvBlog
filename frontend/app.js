@@ -1,4 +1,4 @@
-import { BACKEND_URL } from './config.js';
+import { BACKEND_URL } from '/config.js';
 
 const sidebar      = document.getElementById("sidebar");
 const sidebarClose = document.getElementById("sidebar-close");
@@ -95,6 +95,7 @@ function buildTags(post) {
 function buildSectionNav(post) {
   sectionNav.innerHTML = "";
   post.sections.forEach((section, i) => {
+    if (!section.heading) return;
     const a = document.createElement("a");
     a.href = `#section-${i}`;
     a.textContent = section.heading;
@@ -143,7 +144,7 @@ async function loadPost(filename) {
     html += `<div class="post-meta">${post.date}</div>`;
 
     post.sections.forEach((section, i) => {
-      html += `<h2 id="section-${i}">${section.heading}</h2>`;
+      if (section.heading) html += `<h2 id="section-${i}">${section.heading}</h2>`;
       html += section.body;
     });
 
@@ -204,7 +205,7 @@ async function loadAboutMe() {
     if (post.date) html += `<div class="post-meta">${post.date}</div>`;
 
     (post.sections || []).forEach((section, i) => {
-      html += `<h2 id="section-${i}">${section.heading}</h2>`;
+      if (section.heading) html += `<h2 id="section-${i}">${section.heading}</h2>`;
       html += section.body;
     });
 
