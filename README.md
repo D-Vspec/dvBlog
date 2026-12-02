@@ -13,8 +13,8 @@ A small, fast markdown blog written in Rust. Drop `.md` files into `markdown/`. 
 - **Extra inline syntax**: `^text^` becomes <sup>superscript</sup> and `~text~` becomes <sub>subscript</sub> (not inside code or math).
 - **Images**: put the file in `static/` and embed it Obsidian-style with `![[file.png]]` or `![[file.png|697]]` (width in px), or with normal markdown `![alt](/static/file.png)`.
 - **Syntax highlighting** for code blocks, via highlight.js.
-- **Home page**: `/` lists posts newest first, each with its date, title, excerpt and first image. Set `description` in the front matter to choose the excerpt; otherwise the start of the post is used.
-- **About me page**: opened from the ℹ button or the sidebar, loaded from `markdown/aboutMe.md`.
+- **Home page**: `/` shows the About Me post, then a **Past Blogs** list of posts newest first, each with its date, title, excerpt and first image. Set `description` in the front matter to choose the excerpt; otherwise the start of the post is used.
+- **About me page**: loaded from `markdown/aboutMe.md`; also opened on its own from the ℹ button or the sidebar.
 - **Runs anywhere**: the same binary is a normal local server (`cargo run`) and an AWS Lambda function (`axum` + `lambda_http`).
 
 ## Quick start
@@ -71,7 +71,7 @@ Builds the Lambda package (binary + `frontend/`), deploys the stack, then runs `
 
 ```
 markdown/
-├── aboutMe.md          → opened by the ℹ button (not listed on the home page)
+├── aboutMe.md          → top of the home page, and the ℹ button (not in Past Blogs)
 ├── Tokenization.md     → /Tokenization
 └── <folder>/<post>.md  → /<folder>/<post>  (folders are optional)
 ```
