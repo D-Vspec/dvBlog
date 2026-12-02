@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 use axum::{Json, Router, extract::Path as UrlPath, http::StatusCode, routing::get};
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd, html};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd, TextMergeStream, html};
 use regex::Regex;
 use serde::Serialize;
 use tower_http::services::{ServeDir, ServeFile};
@@ -105,7 +105,8 @@ fn parse_post(id: &str, md: &str) -> Post {
     let mut heading: Option<(HeadingLevel, Vec<Event>)> = None;
     let mut in_code_block = false;
 
-    for ev in Parser::new_ext(body, options) {
+    // Merge adjacent text events so `![[...]]` arrives as one piece.
+    for ev in TextMergeStream::new(Parser::new_ext(body, options)) {
         if let Some((_, buf)) = heading.as_mut() {
             if !matches!(ev, Event::End(TagEnd::Heading(_))) {
                 buf.push(ev);
@@ -130,8 +131,8 @@ fn parse_post(id: &str, md: &str) -> Post {
             }
             Event::Start(Tag::CodeBlock(_)) => { in_code_block = true; body_events.push(ev) }
             Event::End(TagEnd::CodeBlock) => { in_code_block = false; body_events.push(ev) }
-            Event::Text(t) if !in_code_block && (t.contains('^') || t.contains('~')) => {
-                body_events.push(Event::InlineHtml(super_sub_script(t).into()))
+            Event::Text(t) if !in_code_block && (t.contains('^') || t.contains('~') || t.contains("![[")) => {
+                body_events.push(Event::InlineHtml(inline_extras(t).into()))
             }
             _ => body_events.push(ev),
         }
@@ -187,15 +188,45 @@ fn format_name(name: &str) -> String {
         .join(" ")
 }
 
-/// `^text^` -> superscript, `~text~` -> subscript, applied to plain text only
-/// (not code or math). Returns HTML, so the text is escaped first.
+/// Extra inline syntax for plain text (not code or math). Returns HTML.
+/// - `![[file.png]]` / `![[file.png|697]]` (Obsidian embed) -> `<img src="/static/file.png" width="697">`
+/// - `^text^` -> superscript, `~text~` -> subscript
+fn inline_extras(text: &str) -> String {
+    let embed_re = Regex::new(r"!\[\[([^\]|]+)(?:\|(\d+))?\]\]").unwrap();
+    let mut out = String::new();
+    let mut last = 0;
+    for caps in embed_re.captures_iter(text) {
+        let m = caps.get(0).unwrap();
+        out.push_str(&super_sub_script(&text[last..m.start()]));
+        let name = caps[1].trim();
+        let width = caps.get(2).map(|w| format!(r#" width="{}""#, w.as_str())).unwrap_or_default();
+        out.push_str(&format!(r#"<img src="/static/{}" alt="{}"{width}>"#, url_encode(name), escape(name)));
+        last = m.end();
+    }
+    out.push_str(&super_sub_script(&text[last..]));
+    out
+}
+
 fn super_sub_script(text: &str) -> String {
-    let escaped = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let superscript_re = Regex::new(r"\^([^^]+)\^").unwrap();
-    let html = superscript_re.replace_all(&escaped, "<sup>$1</sup>");
+    let html = superscript_re.replace_all(&escape(text), "<sup>$1</sup>").to_string();
     // Single tildes only, so ~~strikethrough~~ is untouched.
     let subscript_re = Regex::new(r"~([^~\s]+)~").unwrap();
     subscript_re.replace_all(&html, "<sub>$1</sub>").to_string()
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// Percent-encodes everything except unreserved characters and `/`.
+fn url_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -229,6 +260,16 @@ x^y^ ~z~
         assert!(body.contains("H<sub>2</sub>O"), "{body}");
         assert!(body.contains("a^2 + b^2"), "{body}");
         assert!(body.contains("x^y^ ~z~"), "{body}");
+    }
+
+    #[test]
+    fn obsidian_image_embeds() {
+        let p = parse_post("x", "## S\nBefore ![[Pasted image 1.png|697]] after ^2^\n\n![[a&b.png]]\n\n`![[code.png]]`\n");
+        let body = &p.sections[0].body;
+        assert!(body.contains(r#"<img src="/static/Pasted%20image%201.png" alt="Pasted image 1.png" width="697">"#), "{body}");
+        assert!(body.contains("after <sup>2</sup>"), "{body}");
+        assert!(body.contains(r#"<img src="/static/a%26b.png" alt="a&amp;b.png">"#), "{body}");
+        assert!(body.contains("<code>![[code.png]]</code>"), "{body}");
     }
 
     #[test]
