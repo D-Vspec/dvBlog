@@ -70,9 +70,9 @@ function formatLabel(id) {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function buildPostList(filenames) {
+function buildPostList(posts) {
   postList.innerHTML = "";
-  filenames.forEach((filename) => {
+  posts.map((p) => p.id).forEach((filename) => {
     const li = document.createElement("li");
     li.textContent = formatLabel(filename);
     li.dataset.id = filename;
@@ -196,7 +196,7 @@ async function loadPost(filename) {
 async function fetchPostList() {
   const res = await fetch(`${BACKEND_URL}/posts`);
   if (!res.ok) throw new Error(`Failed to fetch post list: ${res.status}`);
-  return res.json(); // array of filenames, e.g. ["test.md", ...]
+  return res.json(); // [{ id, title, date, excerpt, image }], newest first
 }
 
 async function fetchPost(filename) {
@@ -269,8 +269,8 @@ function showWelcomePage() {
 
 async function init() {
   try {
-    const filenames = await fetchPostList();
-    buildPostList(filenames);
+    const posts = await fetchPostList();
+    buildPostList(posts);
   } catch (err) {
     console.error("Failed to load post list:", err);
   }

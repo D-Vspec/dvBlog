@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+use std::sync::LazyLock;
 use axum::{Json, Router, extract::{Path as UrlPath, State}, http::StatusCode, routing::get};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd, TextMergeStream, html};
 use regex::Regex;
@@ -8,6 +9,10 @@ use tower_http::services::{ServeDir, ServeFile};
 
 const MARKDOWN_DIR: &str = "./markdown";
 const S3_PREFIX: &str = "posts/";
+const EXCERPT_LEN: usize = 200;
+
+/// Obsidian image embed: `![[file.png]]` or `![[file.png|697]]`.
+static EMBED_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"!\[\[([^\]|]+)(?:\|(\d+))?\]\]").unwrap());
 
 /// Where posts are read from: S3 when `POSTS_BUCKET` is set (on Lambda), else `./markdown` on disk.
 #[derive(Clone)]
@@ -21,7 +26,21 @@ struct Post {
     title: String,
     date: String,
     tags: Vec<String>,
+    /// Front matter `description`, else the start of the post's text. Plain text.
+    excerpt: String,
+    /// First image in the post, if any.
+    image: Option<String>,
     sections: Vec<Section>,
+}
+
+/// One entry of the post list (the home page and sidebar).
+#[derive(Serialize, Debug)]
+struct Summary {
+    id: String,
+    title: String,
+    date: String,
+    excerpt: String,
+    image: Option<String>,
 }
 
 #[derive(Serialize, Debug)]
@@ -62,7 +81,10 @@ async fn main() {
     }
 }
 
-async fn list_posts(State(store): State<Store>) -> Result<Json<Vec<String>>, (StatusCode, &'static str)> {
+/// Lists every post as a summary, newest first (by front matter `date`; undated posts last).
+/// ponytail: reads and parses every post per request (one S3 GET each, in parallel);
+/// fine for tens of posts, add a cached index if the list gets long.
+async fn list_posts(State(store): State<Store>) -> Result<Json<Vec<Summary>>, (StatusCode, &'static str)> {
     let mut ids = Vec::new();
     match &store.s3 {
         None => collect_ids(Path::new(MARKDOWN_DIR), "", &mut ids),
@@ -79,18 +101,37 @@ async fn list_posts(State(store): State<Store>) -> Result<Json<Vec<String>>, (St
             }
         }
     }
-    ids.sort();
-    Ok(Json(ids))
+
+    let mut tasks = tokio::task::JoinSet::new();
+    for id in ids {
+        let store = store.clone();
+        tasks.spawn(async move {
+            let md = read_post(&store, &id).await.ok()?;
+            let p = parse_post(&id, &md);
+            Some(Summary { id: p.id, title: p.title, date: p.date, excerpt: p.excerpt, image: p.image })
+        });
+    }
+    let mut posts: Vec<Summary> = tasks.join_all().await.into_iter().flatten().collect();
+    posts.sort_by(|a, b| {
+        date_key(&b.date).cmp(&date_key(&a.date)).then_with(|| a.id.cmp(&b.id))
+    });
+    Ok(Json(posts))
 }
 
 async fn get_post(State(store): State<Store>, UrlPath(id): UrlPath<String>) -> Result<Json<Post>, (StatusCode, &'static str)> {
-    let not_found = (StatusCode::NOT_FOUND, "post not found");
     let id = id.trim_end_matches(".md");
+    let md = read_post(&store, id).await?;
+    Ok(Json(parse_post(id, &md)))
+}
+
+/// Reads the raw markdown of a post from S3 or disk.
+async fn read_post(store: &Store, id: &str) -> Result<String, (StatusCode, &'static str)> {
+    let not_found = (StatusCode::NOT_FOUND, "post not found");
     if id.is_empty() || id.contains("..") {
         return Err(not_found);
     }
-    let md = match &store.s3 {
-        None => fs::read_to_string(format!("{MARKDOWN_DIR}/{id}.md")).map_err(|_| not_found)?,
+    match &store.s3 {
+        None => fs::read_to_string(format!("{MARKDOWN_DIR}/{id}.md")).map_err(|_| not_found),
         Some((client, bucket)) => {
             let obj = client.get_object().bucket(bucket).key(format!("{S3_PREFIX}{id}.md")).send().await;
             let obj = match obj {
@@ -105,10 +146,28 @@ async fn get_post(State(store): State<Store>, UrlPath(id): UrlPath<String>) -> R
                 eprintln!("S3 read {id} failed: {e:?}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "failed to load post")
             })?;
-            String::from_utf8_lossy(&bytes.into_bytes()).into_owned()
+            Ok(String::from_utf8_lossy(&bytes.into_bytes()).into_owned())
         }
-    };
-    Ok(Json(parse_post(id, &md)))
+    }
+}
+
+/// Sort key for front matter dates: `2026-03-05` or `Mar 05, 2026` / `March 5, 2026`.
+/// Anything else (e.g. "Stardate: 83171.18") is `None` and sorts last.
+fn date_key(date: &str) -> Option<(u32, u32, u32)> {
+    let date = date.trim();
+    if let [y, m, d] = date.get(..10)?.split('-').collect::<Vec<_>>()[..] {
+        if let (Ok(y), Ok(m), Ok(d)) = (y.parse(), m.parse(), d.parse()) {
+            return Some((y, m, d));
+        }
+    }
+    let mut parts = date.split_whitespace();
+    let month = parts.next()?.get(..3)?.to_lowercase();
+    let m = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+        .iter()
+        .position(|&n| n == month)? as u32 + 1;
+    let d = parts.next()?.trim_end_matches(',').parse().ok()?;
+    let y = parts.next()?.parse().ok()?;
+    Some((y, m, d))
 }
 
 /// Recursively collects post ids: paths relative to the markdown dir, without `.md`.
@@ -156,6 +215,9 @@ fn parse_post(id: &str, md: &str) -> Post {
     let mut body_events: Vec<Event> = Vec::new();
     let mut heading: Option<(HeadingLevel, Vec<Event>)> = None;
     let mut in_code_block = false;
+    let mut in_paragraph = false;
+    let mut excerpt = String::new();
+    let mut image: Option<String> = None;
 
     // Merge adjacent text events so `![[...]]` arrives as one piece.
     for ev in TextMergeStream::new(Parser::new_ext(body, options)) {
@@ -174,6 +236,26 @@ fn parse_post(id: &str, md: &str) -> Post {
                 sections.push(Section { heading: text, body: String::new() });
             }
             continue;
+        }
+        // Excerpt: plain text of the first paragraphs. Image: the first image or embed.
+        match &ev {
+            Event::Start(Tag::Paragraph) => in_paragraph = true,
+            Event::End(TagEnd::Paragraph) => {
+                in_paragraph = false;
+                excerpt.push(' ');
+            }
+            Event::Text(t) | Event::Code(t) | Event::InlineMath(t) if in_paragraph && excerpt.len() < EXCERPT_LEN => {
+                excerpt.push_str(&EMBED_RE.replace_all(t, ""));
+            }
+            Event::SoftBreak | Event::HardBreak if in_paragraph => excerpt.push(' '),
+            _ => {}
+        }
+        if image.is_none() && !in_code_block {
+            image = match &ev {
+                Event::Start(Tag::Image { dest_url, .. }) => Some(dest_url.to_string()),
+                Event::Text(t) => EMBED_RE.captures(t).map(|c| format!("/static/{}", url_encode(c[1].trim()))),
+                _ => None,
+            };
         }
         match &ev {
             Event::Start(Tag::Heading { level, .. })
@@ -199,8 +281,21 @@ fn parse_post(id: &str, md: &str) -> Post {
         title: title.unwrap_or_else(|| format_name(id.rsplit('/').next().unwrap_or(id))),
         date,
         tags,
+        excerpt: field("description").unwrap_or_else(|| truncate_words(&excerpt, EXCERPT_LEN)),
+        image,
         sections,
     }
+}
+
+/// Collapses whitespace and cuts at a word boundary, adding "…" if shortened.
+fn truncate_words(text: &str, max: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() <= max {
+        return text;
+    }
+    let cut: String = text.chars().take(max).collect();
+    let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head);
+    format!("{}…", cut.trim_end_matches([',', '.', ';', ':']))
 }
 
 fn flush<'a>(sections: &mut [Section], events: &mut Vec<Event<'a>>) {
@@ -244,10 +339,9 @@ fn format_name(name: &str) -> String {
 /// - `![[file.png]]` / `![[file.png|697]]` (Obsidian embed) -> `<img src="/static/file.png" width="697">`
 /// - `^text^` -> superscript, `~text~` -> subscript
 fn inline_extras(text: &str) -> String {
-    let embed_re = Regex::new(r"!\[\[([^\]|]+)(?:\|(\d+))?\]\]").unwrap();
     let mut out = String::new();
     let mut last = 0;
-    for caps in embed_re.captures_iter(text) {
+    for caps in EMBED_RE.captures_iter(text) {
         let m = caps.get(0).unwrap();
         out.push_str(&super_sub_script(&text[last..m.start()]));
         let name = caps[1].trim();
@@ -312,6 +406,22 @@ x^y^ ~z~
         assert!(body.contains("H<sub>2</sub>O"), "{body}");
         assert!(body.contains("a^2 + b^2"), "{body}");
         assert!(body.contains("x^y^ ~z~"), "{body}");
+    }
+
+    #[test]
+    fn excerpt_image_and_dates() {
+        let md = "---\ndate: Mar 05, 2026\n---\n## Intro\nFirst *para* with `code`.\n![[pic one.png|50]]\n\nSecond para.\n\n```\nnot in excerpt\n```\n";
+        let p = parse_post("x", md);
+        assert_eq!(p.excerpt, "First para with code. Second para.");
+        assert_eq!(p.image.as_deref(), Some("/static/pic%20one.png"));
+        assert_eq!(parse_post("x", "---\ndescription: Custom\n---\nBody").excerpt, "Custom");
+        let long = parse_post("x", &"word ".repeat(100));
+        assert!(long.excerpt.ends_with('…') && long.excerpt.chars().count() <= EXCERPT_LEN + 1);
+        assert_eq!(date_key("2026-03-05"), Some((2026, 3, 5)));
+        assert_eq!(date_key("Mar 05, 2026"), Some((2026, 3, 5)));
+        assert_eq!(date_key("December 2, 2026"), Some((2026, 12, 2)));
+        assert_eq!(date_key("Stardate: 83171.18"), None);
+        assert!(date_key("2026-03-05") > date_key("Feb 28, 2026"));
     }
 
     #[test]
