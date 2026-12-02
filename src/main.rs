@@ -1,90 +1,44 @@
 use std::fs;
 use std::path::Path;
 use pulldown_cmark::{Parser, Options, html};
-use tiny_http::{Server, Response, Header};
 use regex::Regex;
 use std::collections::HashMap;
+use axum::{Router, http::{StatusCode, Uri}, response::{Html, IntoResponse, Redirect, Response}, routing::get};
+use tower_http::services::ServeDir;
 
-fn main() {
-    let server = Server::http("0.0.0.0:8000").unwrap();
-    println!("Server running on http://0.0.0.0:8000");
-    
-    for request in server.incoming_requests() {
-        println!("Received request: {} {}", request.method(), request.url());
-        
-        let url = request.url();
-        
-        match url {
-            "/" => {
-                // Redirect root route to default.md
-                let redirect_header = Header::from_bytes(&b"Location"[..], &b"/default"[..])
-                    .expect("Failed to create redirect header");
-                
-                let response = Response::from_string("Redirecting to default page...")
-                    .with_status_code(302)
-                    .with_header(redirect_header);
-                
-                if let Err(e) = request.respond(response) {
-                    eprintln!("Failed to send redirect response: {}", e);
-                }
-            }
-            _ => {
-                let path = url.trim_start_matches('/');
-                
-                if path.is_empty() || path.contains("..") {
-                    // Redirect empty or invalid paths to default.md
-                    let redirect_header = Header::from_bytes(&b"Location"[..], &b"/default"[..])
-                        .expect("Failed to create redirect header");
-                    
-                    let response = Response::from_string("Redirecting to default page...")
-                        .with_status_code(302)
-                        .with_header(redirect_header);
-                    
-                    if let Err(e) = request.respond(response) {
-                        eprintln!("Failed to send redirect response: {}", e);
-                    }
-                    continue;
-                }
-                
-                match serve_markdown(path) {
-                    Ok(html_content) => {
-                        let header = Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
-                            .expect("Failed to create header");
-                        
-                        let response = Response::from_string(html_content)
-                            .with_header(header);
-                        
-                        if let Err(e) = request.respond(response) {
-                            eprintln!("Failed to send response: {}", e);
-                        }
-                    }
-                    Err(e) => {
-                        // File not found - redirect to default.md instead of showing error
-                        eprintln!("File '{}' not found: {}", path, e);
-                        
-                        // Only redirect if we're not already trying to load default
-                        if path != "default" {
-                            let redirect_header = Header::from_bytes(&b"Location"[..], &b"/default"[..])
-                                .expect("Failed to create redirect header");
-                            
-                            let response = Response::from_string("File not found. Redirecting to default page...")
-                                .with_status_code(302)
-                                .with_header(redirect_header);
-                            
-                            if let Err(e) = request.respond(response) {
-                                eprintln!("Failed to send redirect response: {}", e);
-                            }
-                        } else {
-                            // If default.md itself is missing, show error
-                            let error_response = Response::from_string("Error: default.md file not found. Please create a default.md file in the markdown directory.")
-                                .with_status_code(404);
-                            
-                            if let Err(e) = request.respond(error_response) {
-                                eprintln!("Failed to send error response: {}", e);
-                            }
-                        }
-                    }
-                }
+#[tokio::main]
+async fn main() {
+    let app = Router::new()
+        .route("/", get(|| async { Redirect::to("/default") }))
+        // In production CloudFront routes /static/* to S3, so this only serves locally.
+        .nest_service("/static", ServeDir::new("static"))
+        .fallback(page);
+
+    if std::env::var("AWS_LAMBDA_RUNTIME_API").is_ok() {
+        lambda_http::run(app).await.expect("Lambda runtime failed");
+    } else {
+        let listener = tokio::net::TcpListener::bind("0.0.0.0:8000").await.unwrap();
+        println!("Server running on http://0.0.0.0:8000");
+        axum::serve(listener, app).await.unwrap();
+    }
+}
+
+async fn page(uri: Uri) -> Response {
+    println!("Received request: {}", uri);
+    let path = uri.path().trim_start_matches('/');
+
+    if path.is_empty() || path.contains("..") {
+        return Redirect::to("/default").into_response();
+    }
+
+    match serve_markdown(path) {
+        Ok(html_content) => Html(html_content).into_response(),
+        Err(e) => {
+            eprintln!("File '{}' not found: {}", path, e);
+            if path != "default" {
+                Redirect::to("/default").into_response()
+            } else {
+                (StatusCode::NOT_FOUND, "Error: default.md file not found. Please create a default.md file in the markdown directory.").into_response()
             }
         }
     }
