@@ -44,12 +44,7 @@ The infrastructure is in `template.yaml` (AWS SAM). It costs about $0 a month on
 
 1. Install [cargo-lambda](https://www.cargo-lambda.info/) (`cargo install cargo-lambda`, which also needs `zig`) and the [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html).
 2. In the ACM console in **us-east-1**, request a certificate for your domain with DNS validation (CloudFront only accepts us-east-1 certificates, even though the stack runs in ap-south-1). Add the validation CNAME in Cloudflare (proxy off) and wait for the status "Issued".
-3. Build once, then run the guided deploy to save your settings in `samconfig.toml`:
-   ```bash
-   cargo lambda build --release --arm64 --output-format zip --include markdown --include templates
-   sam deploy --guided --stack-name blog --profile personal --region ap-south-1 --capabilities CAPABILITY_IAM
-   ```
-   Enter `DomainName` and `CertificateArn` when prompted.
+3. Set `DOMAIN` and `CERT_ARN` at the top of `deploy.sh` (already set for dvblogs.com), then run `./deploy.sh`.
 4. In Cloudflare, point the domain at the `CloudFrontDomain` stack output with a CNAME, **proxy off** (grey cloud).
 
 ### Every deploy
