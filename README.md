@@ -11,6 +11,7 @@ A small, fast markdown blog written in Rust. Drop `.md` files into `markdown/`. 
 - **GitHub-flavoured markdown**: tables, strikethrough, task lists, footnotes and alerts (`> [!NOTE]`), via `pulldown-cmark`.
 - **Math**: `$inline$` and `$$display$$`, rendered with KaTeX.
 - **Extra inline syntax**: `^text^` becomes <sup>superscript</sup> and `~text~` becomes <sub>subscript</sub> (not inside code or math).
+- **Images**: put the file in `static/` and embed it Obsidian-style with `![[file.png]]` or `![[file.png|697]]` (width in px), or with normal markdown `![alt](/static/file.png)`.
 - **Syntax highlighting** for code blocks, via highlight.js.
 - **About me page**: shown at `/` and from the ℹ button, loaded from `markdown/aboutMe.md`. If that file is missing, a welcome page is shown.
 - **Runs anywhere**: the same binary is a normal local server (`cargo run`) and an AWS Lambda function (`axum` + `lambda_http`).
