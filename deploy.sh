@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 export PATH="$HOME/.cargo/bin:$PATH" # use rustup toolchain (has the arm64 target), not /usr/bin/cargo
 
 PROFILE=personal
-REGION=us-east-1
+REGION=ap-south-1
 STACK=blog
 
 cargo lambda build --release --arm64 --output-format zip --include markdown --include templates
