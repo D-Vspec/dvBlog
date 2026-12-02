@@ -10,7 +10,7 @@ STACK=blog
 DOMAIN=dvblogs.com
 CERT_ARN=arn:aws:acm:us-east-1:851725597607:certificate/b05fb5d7-8ee4-4245-9256-e3f3943d2ea3 # must be us-east-1 for CloudFront
 
-cargo lambda build --release --arm64 --output-format zip --include markdown --include templates
+cargo lambda build --release --arm64 --output-format zip --include markdown --include frontend
 sam deploy --stack-name "$STACK" --profile "$PROFILE" --region "$REGION" --resolve-s3 --capabilities CAPABILITY_IAM \
   --no-fail-on-empty-changeset \
   --parameter-overrides DomainName="$DOMAIN" CertificateArn="$CERT_ARN"
