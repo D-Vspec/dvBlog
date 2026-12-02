@@ -254,6 +254,63 @@ async function loadAboutMe() {
   }
 }
 
+// Home page: vertical list of posts, newest first (date, linked title, excerpt, optional image).
+function showHome(posts) {
+  currentPostId = null;
+  tags.innerHTML = "";
+  sectionNav.innerHTML = "";
+  document.querySelectorAll(".post-list li").forEach((li) => li.classList.remove("active"));
+
+  const list = document.createElement("div");
+  list.className = "home-list";
+  posts.filter((p) => p.id !== "aboutMe").forEach((p) => {
+    const href = "/" + p.id;
+    const row = document.createElement("article");
+    row.className = "home-post";
+
+    const text = document.createElement("div");
+    text.className = "home-post-text";
+    if (p.date) {
+      const date = document.createElement("div");
+      date.className = "home-post-date";
+      date.textContent = p.date;
+      text.appendChild(date);
+    }
+    const title = document.createElement("h2");
+    title.className = "home-post-title";
+    const link = document.createElement("a");
+    link.href = href;
+    link.innerHTML = p.title; // title may contain inline HTML (e.g. <code>), same as post pages
+    title.appendChild(link);
+    text.appendChild(title);
+    if (p.excerpt) {
+      const excerpt = document.createElement("p");
+      excerpt.className = "home-post-excerpt";
+      excerpt.textContent = p.excerpt;
+      text.appendChild(excerpt);
+    }
+    row.appendChild(text);
+
+    if (p.image) {
+      const imgLink = document.createElement("a");
+      imgLink.className = "home-post-image";
+      imgLink.href = href;
+      imgLink.tabIndex = -1;
+      const img = document.createElement("img");
+      img.src = p.image;
+      img.alt = "";
+      img.loading = "lazy";
+      imgLink.appendChild(img);
+      row.appendChild(imgLink);
+    }
+    list.appendChild(row);
+  });
+
+  content.innerHTML = "";
+  content.appendChild(list);
+  window.scrollTo({ top: 0 });
+}
+
 function showWelcomePage() {
   tags.innerHTML = "";
   sectionNav.innerHTML = "";
@@ -268,8 +325,9 @@ function showWelcomePage() {
 }
 
 async function init() {
+  let posts = null;
   try {
-    const posts = await fetchPostList();
+    posts = await fetchPostList();
     buildPostList(posts);
   } catch (err) {
     console.error("Failed to load post list:", err);
@@ -278,8 +336,10 @@ async function init() {
   const slug = window.location.pathname.replace(/^\/+|\/+$/g, "");
   if (slug) {
     await loadPost(slug);
+  } else if (posts) {
+    showHome(posts);
   } else {
-    await loadAboutMe();
+    showWelcomePage();
   }
 }
 

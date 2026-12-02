@@ -256,6 +256,7 @@ a:hover {
 }
 
 .topbar-title {
+  text-decoration: none;
   font-weight: 700;
   font-size: 1rem;
   color: var(--sage-300);
@@ -667,4 +668,89 @@ a:hover {
   color: var(--sage-300);
   border-color: var(--sage-400);
   transform: scale(1.08);
+}
+
+/* ── Home: post list ─────────────────────────────────── */
+.home-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.home-post {
+  display: flex;
+  gap: 28px;
+  align-items: flex-start;
+  padding: 28px 0;
+  border-bottom: 1px solid var(--surface2);
+}
+
+.home-post:first-child {
+  padding-top: 4px;
+}
+
+.home-post-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.home-post-date {
+  font-size: 0.72rem;
+  color: var(--text-dim);
+  margin-bottom: 8px;
+}
+
+.content .home-post-title {
+  font-size: 1.15rem;
+  line-height: 1.35;
+  margin: 0 0 10px;
+  padding: 0;
+  border: none;
+}
+
+.home-post-title a {
+  color: var(--sage-200);
+  text-decoration: none;
+  transition: color var(--transition);
+}
+
+.home-post-title a:hover {
+  color: var(--sage-300);
+  text-decoration: underline;
+}
+
+.content .home-post-excerpt {
+  font-size: 0.82rem;
+  line-height: 1.6;
+  color: var(--text-dim);
+  margin: 0;
+}
+
+.home-post-image {
+  flex: 0 0 220px;
+  display: block;
+}
+
+.content .home-post-image img {
+  width: 220px;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 6px;
+  margin: 0;
+  display: block;
+}
+
+@media (max-width: 768px) {
+  .home-post {
+    flex-direction: column-reverse;
+    gap: 14px;
+  }
+
+  .home-post-image {
+    flex: none;
+    width: 100%;
+  }
+
+  .content .home-post-image img {
+    width: 100%;
+  }
 }
