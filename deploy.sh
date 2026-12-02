@@ -3,6 +3,7 @@
 # First run: replace `sam deploy` below with `sam deploy --guided` once to create samconfig.toml.
 set -euo pipefail
 cd "$(dirname "$0")"
+export PATH="$HOME/.cargo/bin:$PATH" # use rustup toolchain (has the arm64 target), not /usr/bin/cargo
 
 PROFILE=personal
 REGION=us-east-1
