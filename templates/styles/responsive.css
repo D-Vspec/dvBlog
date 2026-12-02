@@ -1,0 +1,42 @@
+/* Mobile responsive */
+@media (max-width: 1024px) {
+  .toc-sidebar {
+    transform: translateX(100%);
+    transition: transform 0.3s ease;
+  }
+
+  .toc-sidebar.show {
+    transform: translateX(0);
+  }
+
+  .main-content {
+    margin-right: 0;
+    max-width: calc(100% - 250px);
+  }
+
+  .toc-toggle {
+    display: block;
+  }
+}
+
+@media (max-width: 768px) {
+  .sidebar {
+    transform: translateX(-100%);
+    transition: transform 0.3s ease;
+  }
+
+  .sidebar.show {
+    transform: translateX(0);
+  }
+
+  .main-content {
+    margin-left: 0;
+    margin-right: 0;
+    max-width: 100%;
+  }
+
+  .sidebar-toggle {
+    display: block;
+  }
+}
+

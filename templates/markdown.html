@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>{{TITLE}} - Markdown Content</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <style>
+        /* Base styles and reset */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Noto Serif', 'Noto Serif Regular', serif;
+            line-height: 1.6;
+            font-size: 16px;
+            background-color: #000000;
+            color: #ffffff;
+            display: flex;
+            min-height: 100vh;
+        }
+
+        /* Links */
+        a {
+            color: #4285f4;
+            text-decoration: none;
+        }
+
+        a:hover {
+            color: #1a73e8;
+            text-decoration: underline;
+        }
+
+        /* Basic elements */
+        hr {
+            border: none;
+            border-top: 1px solid #333333;
+            margin: 20px 0;
+        }
+
+        strong {
+            color: #ffffff;
+        }
+
+        em {
+            color: #ffffff;
+        }
+
+        /* Main Content Layout */
+        .main-content {
+            flex: 1;
+            margin-left: 250px;
+            margin-right: 250px;
+            padding: 20px;
+            max-width: calc(100% - 500px);
+            transition: margin-left 0.3s ease;
+        }
+
+        /* Adjust main content when sidebar is collapsed */
+        .sidebar.collapsed ~ .main-content {
+            margin-left: 50px;
+            max-width: calc(100% - 300px);
+        }
+
+        /* Adjust main content when sidebar is collapsed */
+        .main-content {
+            transition: margin-left 0.3s ease;
+        }
+
+        .sidebar.collapsed + .toc-sidebar ~ .main-content {
+            margin-left: 50px;
+        }
+
+        .content-wrapper {
+            max-width: 800px;
+            margin: 0 auto;
+        }
+
+        /* Toggle buttons for mobile */
+        .sidebar-toggle {
+            display: none;
+            position: fixed;
+            top: 10px;
+            left: 10px;
+            z-index: 1001;
+            background-color: #333333;
+            color: #ffffff;
+            border: none;
+            padding: 10px;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .toc-toggle {
+            display: none;
+            position: fixed;
+            top: 10px;
+            right: 10px;
+            z-index: 1001;
+            background-color: #333333;
+            color: #ffffff;
+            border: none;
+            padding: 10px;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        /* Sidebar Navigation */
+        .sidebar {
+            width: 250px;
+            background-color: #111111;
+            border-right: 1px solid #333333;
+            padding: 20px;
+            position: fixed;
+            height: 100vh;
+            overflow-y: auto;
+            z-index: 1000;
+        }
+
+        .sidebar h2 {
+            color: #ffffff;
+            font-size: 18px;
+            margin-bottom: 20px;
+            text-align: center;
+            border-bottom: 1px solid #333333;
+            padding-bottom: 10px;
+            cursor: pointer;
+            user-select: none;
+            transition: color 0.2s ease;
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .sidebar h2:hover {
+            color: #4285f4;
+        }
+
+        .sidebar h2::after {
+            content: "◀";
+            position: absolute;
+            right: 10px;
+            font-size: 14px;
+            color: #666666;
+            transition: transform 0.3s ease;
+        }
+
+        .sidebar h2.collapsed::after {
+            transform: rotate(180deg);
+        }
+
+        /* Blog list sidebar slide functionality */
+        .sidebar {
+            transition: transform 0.3s ease;
+        }
+
+        .sidebar.collapsed {
+            transform: translateX(-200px);
+        }
+
+        .blog-list-container {
+            transition: none;
+            overflow: visible;
+            max-height: none;
+            opacity: 1;
+        }
+
+        .sidebar ul {
+            list-style: none;
+        }
+
+        .sidebar li {
+            margin-bottom: 4px;
+        }
+
+        .category {
+            margin-bottom: 12px;
+        }
+
+        .category-header {
+            color: #ffffff;
+            font-weight: bold;
+            padding: 8px 0;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            user-select: none;
+            position: relative;
+            font-size: 14px;
+            border-bottom: 1px solid #333333;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .category-header:hover {
+            color: #4285f4;
+        }
+
+        .category-header::after {
+            content: "▼";
+            transition: transform 0.2s ease;
+            font-size: 12px;
+            color: #666666;
+        }
+
+        .category-header.collapsed::after {
+            transform: rotate(-90deg);
+        }
+
+        .category-posts {
+            margin-top: 4px;
+            margin-left: 12px;
+            max-height: 1000px;
+            overflow: hidden;
+            transition: max-height 0.3s ease;
+        }
+
+        .category-posts.collapsed {
+            max-height: 0;
+        }
+
+        .category-posts li {
+            margin-bottom: 2px;
+        }
+
+        .nav-link {
+            color: #4285f4;
+            text-decoration: none;
+            padding: 6px 12px;
+            display: block;
+            border-radius: 4px;
+            transition: all 0.2s ease;
+            font-size: 13px;
+        }
+
+        .nav-link:hover {
+            background-color: #1a1a1a;
+            color: #1a73e8;
+            text-decoration: none;
+        }
+
+        /* Table of Contents Sidebar */
+        .toc-sidebar {
+            width: 250px;
+            background-color: #111111;
+            border-left: 1px solid #333333;
+            padding: 20px;
+            position: fixed;
+            right: 0;
+            height: 100vh;
+            overflow-y: auto;
+            z-index: 1000;
+        }
+
+        .toc-sidebar h3 {
+            color: #ffffff;
+            font-size: 16px;
+            margin-bottom: 20px;
+            text-align: center;
+            border-bottom: 1px solid #333333;
+            padding-bottom: 10px;
+        }
+
+        .toc-list {
+            list-style: none;
+        }
+
+        .toc-item {
+            margin-bottom: 2px;
+        }
+
+        .toc-link {
+            color: #4285f4;
+            text-decoration: none;
+            padding: 4px 8px;
+            display: block;
+            border-radius: 3px;
+            transition: all 0.2s ease;
+            font-size: 12px;
+            line-height: 1.4;
+        }
+
+        .toc-link:hover {
+            background-color: #1a1a1a;
+            color: #1a73e8;
+            text-decoration: none;
+        }
+
+        .toc-link.active {
+            background-color: #1a1a1a;
+            color: #1a73e8;
+        }
+
+        /* Hierarchical indentation for TOC */
+        .toc-h1 { margin-left: 0px; }
+        .toc-h2 { margin-left: 12px; }
+        .toc-h3 { margin-left: 24px; }
+        .toc-h4 { margin-left: 36px; }
+        .toc-h5 { margin-left: 48px; }
+        .toc-h6 { margin-left: 60px; }
+
+        /* Content Styles */
+        p {
+            font-size: 16px;
+            margin-bottom: 16px;
+        }
+
+        h1, h2, h3, h4, h5, h6 {
+            color: #ffffff;
+            padding-bottom: 5px;
+            text-align: center;
+            margin-bottom: 16px;
+            scroll-margin-top: 20px;
+        }
+
+        img {
+            display: block;
+            margin: 16px auto;
+            max-width: 100%;
+            height: auto;
+        }
+
+        blockquote {
+            border-left: 4px solid #666666;
+            margin: 16px 0;
+            padding: 10px 20px;
+            color: #ffffff;
+            background-color: #111111;
+            border-radius: 0 5px 5px 0;
+        }
+
+        ul, ol {
+            color: #ffffff;
+            margin-bottom: 16px;
+            padding-left: 20px;
+        }
+
+        li {
+            margin-bottom: 5px;
+            color: #ffffff;
+        }
+
+        /* Tables */
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            background-color: #111111;
+            margin-bottom: 16px;
+        }
+
+        th, td {
+            border: 1px solid #333333;
+            padding: 8px;
+            text-align: left;
+        }
+
+        th {
+            background-color: #1a1a1a;
+            color: #ffffff;
+            font-weight: bold;
+        }
+
+        td {
+            background-color: #0a0a0a;
+            color: #ffffff;
+        }
+
+        /* Code Styles */
+        pre {
+            background-color: #1a1a1a;
+            color: #ffffff;
+            padding: 15px;
+            border-radius: 5px;
+            overflow-x: auto;
+            border: 1px solid #333333;
+            margin-bottom: 16px;
+        }
+
+        code {
+            background-color: #1a1a1a;
+            color: #ffffff;
+            padding: 2px 6px;
+            border-radius: 3px;
+            border: 1px solid #333333;
+        }
+
+        pre code {
+            background-color: transparent;
+            border: none;
+            padding: 0;
+        }
+
+        /* Override highlight.js colors to match our theme */
+        .hljs {
+            background-color: #1a1a1a !important;
+            color: #ffffff !important;
+        }
+
+        .hljs-comment,
+        .hljs-quote {
+            color: #8a8a8a !important;
+            font-style: italic !important;
+        }
+
+        .hljs-keyword,
+        .hljs-selector-tag,
+        .hljs-subst {
+            color: #ff6b6b !important;
+            font-weight: bold !important;
+        }
+
+        .hljs-string,
+        .hljs-title,
+        .hljs-section,
+        .hljs-attribute,
+        .hljs-literal,
+        .hljs-template-tag,
+        .hljs-template-variable {
+            color: #51cf66 !important;
+        }
+
+        .hljs-number,
+        .hljs-symbol,
+        .hljs-bullet {
+            color: #ffd43b !important;
+        }
+
+        .hljs-meta,
+        .hljs-type {
+            color: #74c0fc !important;
+        }
+
+        .hljs-function,
+        .hljs-title.function {
+            color: #ff8cc8 !important;
+        }
+
+        .hljs-variable,
+        .hljs-name {
+            color: #96f2d7 !important;
+        }
+
+        .hljs-operator {
+            color: #ffa8a8 !important;
+        }
+
+        .hljs-class,
+        .hljs-title.class {
+            color: #d0bfff !important;
+        }
+
+        .hljs-built_in,
+        .hljs-builtin-name {
+            color: #ffc9c9 !important;
+        }
+
+        .hljs-addition {
+            color: #51cf66 !important;
+            background-color: rgba(81, 207, 102, 0.1) !important;
+        }
+
+        .hljs-deletion {
+            color: #ff6b6b !important;
+            background-color: rgba(255, 107, 107, 0.1) !important;
+        }
+
+        /* Mobile responsive */
+        @media (max-width: 1024px) {
+            .toc-sidebar {
+                transform: translateX(100%);
+                transition: transform 0.3s ease;
+            }
+            
+            .toc-sidebar.show {
+                transform: translateX(0);
+            }
+            
+            .main-content {
+                margin-right: 0;
+                max-width: calc(100% - 250px);
+            }
+            
+            .toc-toggle {
+                display: block;
+            }
+        }
+
+        @media (max-width: 768px) {
+            .sidebar {
+                transform: translateX(-100%);
+                transition: transform 0.3s ease;
+            }
+            
+            .sidebar.show {
+                transform: translateX(0);
+            }
+            
+            .main-content {
+                margin-left: 0;
+                margin-right: 0;
+                max-width: 100%;
+            }
+            
+            .sidebar-toggle {
+                display: block;
+            }
+        }
+    </style>
+</head>
+<body>
+    <button class="sidebar-toggle" onclick="toggleSidebar()">☰</button>
+    <button class="toc-toggle" onclick="toggleTOC()">📋</button>
+    
+    <nav class="sidebar" id="sidebar">
+        <h2 id="blog-list-header" onclick="toggleBlogList()">Blog Posts</h2>
+        <div class="blog-list-container" id="blog-list-container">
+            <ul>
+                {{BLOG_LIST}}
+            </ul>
+        </div>
+    </nav>
+    
+    <nav class="toc-sidebar" id="toc-sidebar">
+        <h3>Table of Contents</h3>
+        <ul class="toc-list" id="toc-list">
+            <!-- TOC will be populated by JavaScript -->
+        </ul>
+    </nav>
+    
+    <main class="main-content">
+        <div class="content-wrapper">
+            {{CONTENT}}
+        </div>
+    </main>
+    
+    <script>
+        // Table of Contents functionality
+        class TableOfContents {
+            constructor() {
+                this.headings = [];
+                this.tocList = document.getElementById('toc-list');
+                this.init();
+            }
+
+            init() {
+                this.generateTOC();
+                this.setupScrollListener();
+            }
+
+            generateTOC() {
+                const mainContent = document.querySelector('.main-content');
+                const headings = mainContent ? mainContent.querySelectorAll('h1, h2, h3, h4, h5, h6') : [];
+                
+                if (headings.length === 0) {
+                    this.tocList.innerHTML = '<li style="color: #666;">No headings found</li>';
+                    return;
+                }
+                
+                headings.forEach((heading, index) => {
+                    if (!heading.id) {
+                        const headingText = heading.textContent.trim();
+                        const id = 'heading-' + index + '-' + headingText.toLowerCase()
+                            .replace(/[^a-z0-9]+/g, '-')
+                            .replace(/^-+|-+$/g, '');
+                        heading.id = id;
+                    }
+                    
+                    const li = document.createElement('li');
+                    li.className = 'toc-item';
+                    
+                    const link = document.createElement('a');
+                    link.href = '#' + heading.id;
+                    link.className = 'toc-link toc-' + heading.tagName.toLowerCase();
+                    link.textContent = heading.textContent.trim();
+                    link.onclick = (e) => this.handleTOCClick(e, heading.id);
+                    
+                    li.appendChild(link);
+                    this.tocList.appendChild(li);
+                });
+            }
+
+            handleTOCClick(e, headingId) {
+                e.preventDefault();
+                document.getElementById(headingId).scrollIntoView({
+                    behavior: 'smooth',
+                    block: 'start'
+                });
+                
+                document.querySelectorAll('.toc-link').forEach(l => l.classList.remove('active'));
+                e.target.classList.add('active');
+            }
+
+            setupScrollListener() {
+                window.addEventListener('scroll', () => this.updateActiveTOC());
+            }
+
+            updateActiveTOC() {
+                const mainContent = document.querySelector('.main-content');
+                const headings = mainContent ? mainContent.querySelectorAll('h1, h2, h3, h4, h5, h6') : [];
+                const tocLinks = document.querySelectorAll('.toc-link');
+                
+                let activeHeading = null;
+                const scrollPos = window.scrollY + 100;
+                
+                headings.forEach(heading => {
+                    if (heading.offsetTop <= scrollPos) {
+                        activeHeading = heading;
+                    }
+                });
+                
+                tocLinks.forEach(link => {
+                    link.classList.remove('active');
+                    if (activeHeading && link.getAttribute('href') === '#' + activeHeading.id) {
+                        link.classList.add('active');
+                    }
+                });
+            }
+        }
+
+        // Sidebar functionality
+        class Sidebar {
+            constructor() {
+                this.sidebar = document.getElementById('sidebar');
+                this.tocSidebar = document.getElementById('toc-sidebar');
+                this.blogListContainer = document.getElementById('blog-list-container');
+                this.blogListHeader = document.getElementById('blog-list-header');
+                this.init();
+            }
+
+            init() {
+                this.expandCurrentPageCategory();
+                this.setupEventListeners();
+            }
+
+            expandCurrentPageCategory() {
+                const currentPage = '{{CURRENT_PAGE}}';
+                const navLinks = document.querySelectorAll('.nav-link');
+                
+                navLinks.forEach(link => {
+                    const href = link.getAttribute('href');
+                    if (href && href.substring(1) === currentPage) {
+                        const categoryPosts = link.closest('.category-posts');
+                        if (categoryPosts) {
+                            const categoryId = categoryPosts.id.replace('category-', '');
+                            const categoryHeader = document.querySelector(`[onclick="toggleCategory('${categoryId}')"]`);
+                            if (categoryHeader && categoryPosts.classList.contains('collapsed')) {
+                                this.toggleCategory(categoryId);
+                            }
+                        }
+                    }
+                });
+            }
+
+            toggleCategory(categoryId) {
+                const categoryPosts = document.getElementById('category-' + categoryId);
+                const categoryHeader = document.querySelector(`[onclick="toggleCategory('${categoryId}')"]`);
+                
+                if (categoryPosts && categoryHeader) {
+                    categoryPosts.classList.toggle('collapsed');
+                    categoryHeader.classList.toggle('collapsed');
+                }
+            }
+
+            setupEventListeners() {
+                document.addEventListener('click', (event) => {
+                    const toggle = document.querySelector('.sidebar-toggle');
+                    const tocToggle = document.querySelector('.toc-toggle');
+                    
+                    if (window.innerWidth <= 768) {
+                        if (!this.sidebar.contains(event.target) && !toggle.contains(event.target)) {
+                            this.sidebar.classList.remove('show');
+                        }
+                    }
+                    
+                    if (window.innerWidth <= 1024) {
+                        if (!this.tocSidebar.contains(event.target) && !tocToggle.contains(event.target)) {
+                            this.tocSidebar.classList.remove('show');
+                        }
+                    }
+                });
+            }
+        }
+
+        // Global functions for onclick handlers
+        function toggleSidebar() {
+            const sidebar = document.getElementById('sidebar');
+            sidebar.classList.toggle('show');
+        }
+
+        function toggleTOC() {
+            const tocSidebar = document.getElementById('toc-sidebar');
+            tocSidebar.classList.toggle('show');
+        }
+
+        function toggleCategory(categoryId) {
+            const categoryPosts = document.getElementById('category-' + categoryId);
+            const categoryHeader = document.querySelector(`[onclick="toggleCategory('${categoryId}')"]`);
+            
+            if (categoryPosts && categoryHeader) {
+                categoryPosts.classList.toggle('collapsed');
+                categoryHeader.classList.toggle('collapsed');
+            }
+        }
+
+        function toggleBlogList() {
+            const sidebar = document.getElementById('sidebar');
+            const blogListHeader = document.getElementById('blog-list-header');
+            const mainContent = document.querySelector('.main-content');
+            
+            sidebar.classList.toggle('collapsed');
+            blogListHeader.classList.toggle('collapsed');
+        }
+
+        document.addEventListener('DOMContentLoaded', function() {
+            new TableOfContents();
+            new Sidebar();
+            
+            if (typeof hljs !== 'undefined') {
+                hljs.highlightAll();
+            }
+        });
+    </script>
+</body>
+</html>
