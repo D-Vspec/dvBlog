@@ -67,6 +67,22 @@ Uploads `markdown/**/*.md` to `s3://<bucket>/posts/` and `static/` to `s3://<buc
 
 Builds the Lambda package (binary + `frontend/`), deploys the stack, then runs `publish.sh`. Needed only when `src/`, `frontend/` or `template.yaml` change.
 
+### Automatic deploys (GitHub Actions)
+
+Pushing to `main` deploys on its own:
+
+| Changed files | Workflow | What it runs | Time |
+|---|---|---|---|
+| `markdown/**`, `static/**` | `.github/workflows/publish.yml` | `./publish.sh` (S3 upload) | ~20 s |
+| `src/**`, `frontend/**`, `Cargo.*`, `template.yaml`, scripts | `.github/workflows/deploy.yml` | `cargo test`, then `./deploy.sh` | ~3–5 min |
+
+Both can also be started by hand from the Actions tab. They sign in to AWS with GitHub's OIDC (no AWS keys stored in GitHub), using the `dvblog-github-deploy` role, which only `main` of this repo can assume and which can only touch this blog's resources. Create that role once:
+
+```bash
+aws cloudformation deploy --template-file ci/github-deploy-role.yaml --stack-name dvblog-github-deploy \
+  --capabilities CAPABILITY_NAMED_IAM --region ap-south-1 --profile personal
+```
+
 ## Writing posts
 
 ```
@@ -109,6 +125,8 @@ Posts are read on every request (from disk locally, from S3 on Lambda), so new o
 ├── template.yaml            # AWS SAM: Lambda, S3, CloudFront
 ├── deploy.sh                # Build + deploy code, then publish.sh
 ├── publish.sh               # Upload posts and static assets to S3
+├── ci/github-deploy-role.yaml  # IAM role GitHub Actions uses to deploy (OIDC)
+├── .github/workflows/       # deploy.yml (code), publish.yml (posts/assets)
 └── Cargo.toml
 ```
 
