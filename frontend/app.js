@@ -254,12 +254,15 @@ async function loadAboutMe() {
   }
 }
 
-// Home page: vertical list of posts, newest first (date, linked title, excerpt, optional image).
-function showHome(posts) {
-  currentPostId = null;
-  tags.innerHTML = "";
-  sectionNav.innerHTML = "";
-  document.querySelectorAll(".post-list li").forEach((li) => li.classList.remove("active"));
+// Home page: the About Me post, then a "Past Blogs" list of posts, newest first
+// (date, linked title, excerpt, optional image).
+async function showHome(posts) {
+  await loadAboutMe();
+
+  const heading = document.createElement("h2");
+  heading.id = "past-blogs";
+  heading.textContent = "Past Blogs";
+  content.appendChild(heading);
 
   const list = document.createElement("div");
   list.className = "home-list";
@@ -305,10 +308,7 @@ function showHome(posts) {
     }
     list.appendChild(row);
   });
-
-  content.innerHTML = "";
   content.appendChild(list);
-  window.scrollTo({ top: 0 });
 }
 
 function showWelcomePage() {
@@ -337,7 +337,7 @@ async function init() {
   if (slug) {
     await loadPost(slug);
   } else if (posts) {
-    showHome(posts);
+    await showHome(posts);
   } else {
     showWelcomePage();
   }
