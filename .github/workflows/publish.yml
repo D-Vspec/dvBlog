@@ -1,0 +1,33 @@
+# Content-only changes: upload posts and static assets to S3 (no rebuild).
+name: Publish
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "markdown/**"
+      - "static/**"
+      - ".github/workflows/publish.yml"
+  workflow_dispatch:
+
+permissions:
+  id-token: write # OIDC sign-in to AWS
+  contents: read
+
+concurrency:
+  group: aws-deploy # one deploy/publish at a time
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::851725597607:role/dvblog-github-deploy
+          aws-region: ap-south-1
+
+      - name: Publish
+        run: ./publish.sh

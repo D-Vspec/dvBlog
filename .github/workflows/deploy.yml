@@ -1,0 +1,54 @@
+# Code changes: build the Lambda, deploy the stack, then publish posts and assets.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "frontend/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "template.yaml"
+      - "deploy.sh"
+      - "publish.sh"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  id-token: write # OIDC sign-in to AWS
+  contents: read
+
+concurrency:
+  group: aws-deploy # one deploy/publish at a time
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-lambda (includes zig)
+        run: pip install cargo-lambda
+
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::851725597607:role/dvblog-github-deploy
+          aws-region: ap-south-1
+
+      - name: Test
+        run: cargo test
+
+      - name: Deploy
+        run: ./deploy.sh
