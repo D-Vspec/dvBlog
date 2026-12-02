@@ -12,7 +12,7 @@ A small, fast markdown blog server written in Rust. Drop `.md` files into `markd
 - **Table of contents** generated from page headings, with the current heading highlighted as you scroll.
 - **Responsive dark theme** with a mobile sidebar.
 - **Safe fallbacks**: `/`, unknown pages and paths containing `..` all redirect to `/default`.
-- **Tiny footprint**: one ~250-line binary with three dependencies (`tiny_http`, `pulldown-cmark`, `regex`).
+- **Runs anywhere**: the same binary is a normal local server (`cargo run`) and an AWS Lambda function (`axum` + `lambda_http`).
 
 ## Quick start
 
@@ -28,14 +28,37 @@ Then open <http://localhost:8000>.
 
 The server reads `./markdown` and `./templates` relative to the **current working directory**, so run it from the repo root.
 
-### Run with Docker
+Files in `static/` are served at `/static/...` (for demo JS, WASM and images).
 
-```bash
-docker build -t blog .
-docker run -p 8000:8000 blog
+## Deploy (AWS Lambda + CloudFront)
+
+```
+Cloudflare DNS (CNAME, not proxied) -> CloudFront (custom domain + ACM certificate)
+   |- /static/*  -> S3 bucket (private, via Origin Access Control)
+   '- everything else -> Lambda function URL (Rust, arm64)
 ```
 
-The image uses a multi-stage build: it compiles on `rust:1.78`, then runs on `debian:bookworm-slim` with the content and templates copied into `/app`.
+The infrastructure is in `template.yaml` (AWS SAM). It costs about $0 a month on the always-free tiers.
+
+### One-time setup
+
+1. Install [cargo-lambda](https://www.cargo-lambda.info/) (`cargo install cargo-lambda`, which also needs `zig`) and the [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html).
+2. In the ACM console in **us-east-1**, request a certificate for your domain with DNS validation. Add the validation CNAME in Cloudflare (proxy off) and wait for the status "Issued".
+3. Build once, then run the guided deploy to save your settings in `samconfig.toml`:
+   ```bash
+   cargo lambda build --release --arm64 --output-format zip --include markdown --include templates
+   sam deploy --guided --stack-name blog --profile personal --region us-east-1 --capabilities CAPABILITY_IAM
+   ```
+   Enter `DomainName` and `CertificateArn` when prompted.
+4. In Cloudflare, point the domain at the `CloudFrontDomain` stack output with a CNAME, **proxy off** (grey cloud).
+
+### Every deploy
+
+```bash
+./deploy.sh
+```
+
+This builds the Lambda package (binary + `markdown/` + `templates/`), deploys the stack and syncs `static/` to S3. New posts need a deploy because the markdown is packaged with the function.
 
 ## Writing posts
 
@@ -54,20 +77,22 @@ markdown/
 - **Nesting**: only the first folder level sets the category. Deeper folders are listed under their top-level category.
 - `default.md` must exist. If it's missing, `/default` returns a 404 explaining that.
 
-Content is read from disk on every request, so new or edited posts show up without a restart. A code change still needs a rebuild.
+When running locally, content is read from disk on every request, so new or edited posts show up without a restart. On Lambda, posts are packaged with the function, so publishing needs `./deploy.sh`.
 
 ## Project structure
 
 ```
 .
 ├── src/main.rs              # HTTP server, routing, markdown rendering, sidebar generation
+├── static/                  # Demo assets, served from S3 at /static/*
 ├── templates/
 │   ├── markdown.html        # Page template (styles and scripts are inlined)
 │   ├── styles/*.css         # Modular CSS (reference copy, not currently served)
 │   └── js/*.js              # Modular JS (reference copy, not currently served)
 ├── markdown/                # Blog content
-├── Cargo.toml
-└── Dockerfile
+├── template.yaml            # AWS SAM: Lambda, S3, CloudFront
+├── deploy.sh                # Build + deploy + sync static assets
+└── Cargo.toml
 ```
 
 ### Template placeholders
@@ -83,8 +108,8 @@ Content is read from disk on every request, so new or edited posts show up witho
 
 ## How it works
 
-1. `tiny_http` listens on `0.0.0.0:8000`.
-2. `/` redirects (302) to `/default`. Other paths are trimmed and checked for `..`.
+1. `axum` handles requests: locally on `0.0.0.0:8000`, or via `lambda_http` when running on Lambda (detected by the `AWS_LAMBDA_RUNTIME_API` env var).
+2. `/` redirects to `/default`. `/static/*` serves files from `static/` (on AWS, CloudFront sends these to S3 instead). Other paths are trimmed and checked for `..`.
 3. `markdown/<path>.md` is read and rendered by `pulldown-cmark`, with GFM extensions enabled.
 4. A regex pass adds the superscript and subscript syntax.
 5. `markdown/` is scanned recursively to build the categorised sidebar.
@@ -100,14 +125,14 @@ There's no config file yet. The values below are hard-coded:
 
 | Setting       | Value          | Where                     |
 |---------------|----------------|---------------------------|
-| Bind address  | `0.0.0.0:8000` | `src/main.rs`             |
+| Bind address (local) | `0.0.0.0:8000` | `src/main.rs`      |
+| Deploy profile, region, stack | `personal`, `us-east-1`, `blog` | `deploy.sh` |
 | Content dir   | `./markdown`   | `src/main.rs`             |
 | Template      | `./templates/markdown.html` | `src/main.rs` |
 | Front-end tuning (scroll offset, breakpoints, feature flags) | `BlogConfig` | inline script in the template |
 
 ## Known limitations
 
-- Static files aren't served: there's no route for images, CSS or JS. Use a CDN or an external URL for assets.
-- The server handles one request at a time. That's fine for a personal blog, but not built for heavy traffic.
-- The template and sidebar are rebuilt on every request, with no caching.
+- Pages are rendered on every request, with no caching (CloudFront caching is disabled for pages so changes show up immediately).
+- The Lambda function URL is public, so it can be called directly, bypassing CloudFront.
 - The subscript regex runs on the rendered HTML, so a `~word~` inside a code block is converted too.
