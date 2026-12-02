@@ -1,18 +1,37 @@
 use std::fs;
 use std::path::Path;
-use pulldown_cmark::{Parser, Options, html};
+use axum::{Json, Router, extract::Path as UrlPath, http::StatusCode, routing::get};
+use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd, html};
 use regex::Regex;
-use std::collections::HashMap;
-use axum::{Router, http::{StatusCode, Uri}, response::{Html, IntoResponse, Redirect, Response}, routing::get};
-use tower_http::services::ServeDir;
+use serde::Serialize;
+use tower_http::services::{ServeDir, ServeFile};
+
+const MARKDOWN_DIR: &str = "./markdown";
+
+#[derive(Serialize, Debug)]
+struct Post {
+    id: String,
+    title: String,
+    date: String,
+    tags: Vec<String>,
+    sections: Vec<Section>,
+}
+
+#[derive(Serialize, Debug)]
+struct Section {
+    heading: String,
+    body: String,
+}
 
 #[tokio::main]
 async fn main() {
     let app = Router::new()
-        .route("/", get(|| async { Redirect::to("/default") }))
+        .route("/api/posts", get(list_posts))
+        .route("/api/posts/{*id}", get(get_post))
         // In production CloudFront routes /static/* to S3, so this only serves locally.
         .nest_service("/static", ServeDir::new("static"))
-        .fallback(page);
+        // Like the old nginx `try_files $uri /index.html`: unknown paths load the SPA.
+        .fallback_service(ServeDir::new("frontend").fallback(ServeFile::new("frontend/index.html")));
 
     if std::env::var("AWS_LAMBDA_RUNTIME_API").is_ok() {
         lambda_http::run(app).await.expect("Lambda runtime failed");
@@ -23,151 +42,134 @@ async fn main() {
     }
 }
 
-async fn page(uri: Uri) -> Response {
-    println!("Received request: {}", uri);
-    let path = uri.path().trim_start_matches('/');
+async fn list_posts() -> Json<Vec<String>> {
+    let mut ids = Vec::new();
+    collect_ids(Path::new(MARKDOWN_DIR), "", &mut ids);
+    ids.sort();
+    Json(ids)
+}
 
-    if path.is_empty() || path.contains("..") {
-        return Redirect::to("/default").into_response();
+async fn get_post(UrlPath(id): UrlPath<String>) -> Result<Json<Post>, (StatusCode, &'static str)> {
+    let id = id.trim_end_matches(".md");
+    if id.is_empty() || id.contains("..") {
+        return Err((StatusCode::NOT_FOUND, "post not found"));
     }
+    let md = fs::read_to_string(format!("{MARKDOWN_DIR}/{id}.md"))
+        .map_err(|_| (StatusCode::NOT_FOUND, "post not found"))?;
+    Ok(Json(parse_post(id, &md)))
+}
 
-    match serve_markdown(path) {
-        Ok(html_content) => Html(html_content).into_response(),
-        Err(e) => {
-            eprintln!("File '{}' not found: {}", path, e);
-            if path != "default" {
-                Redirect::to("/default").into_response()
-            } else {
-                (StatusCode::NOT_FOUND, "Error: default.md file not found. Please create a default.md file in the markdown directory.").into_response()
-            }
+/// Recursively collects post ids: paths relative to the markdown dir, without `.md`.
+fn collect_ids(dir: &Path, prefix: &str, ids: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        let rel = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+        if path.is_dir() {
+            collect_ids(&path, &rel, ids);
+        } else if let Some(id) = rel.strip_suffix(".md") {
+            ids.push(id.to_string());
         }
     }
 }
 
-fn serve_markdown(path: &str) -> Result<String, std::io::Error> {
-    let file_path = format!("./markdown/{}.md", path);
-    
-    let contents = fs::read_to_string(&file_path)?;
-    
+fn parse_post(id: &str, md: &str) -> Post {
+    let (fm, body) = split_front_matter(md);
+    let field = |k: &str| fm.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+
+    let mut title = field("title");
+    let date = field("date").unwrap_or_default();
+    let tags = field("tags")
+        .map(|t| {
+            t.trim_matches(|c| c == '[' || c == ']')
+                .split(',')
+                .map(|s| s.trim().trim_matches(|c| c == '"' || c == '\'').to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_FOOTNOTES);
-    
-    let parser = Parser::new_ext(&contents, options);
-    
-    let mut html_output = String::new();
-    html::push_html(&mut html_output, parser);
-    
-    let html_output = process_super_sub_script(html_output);
-    
-    let title = path.split('/').last().unwrap_or(path).replace("_", " ");
-    
-    let template = fs::read_to_string("./templates/markdown.html")?;
-    let blog_list = get_blog_list()?;
-    let full_html = template
-        .replace("{{TITLE}}", &title)
-        .replace("{{CONTENT}}", &html_output)
-        .replace("{{BLOG_LIST}}", &blog_list)
-        .replace("{{CURRENT_PAGE}}", path);
-    
-    Ok(full_html)
-}
+    options.insert(Options::ENABLE_MATH);
+    options.insert(Options::ENABLE_GFM);
 
-fn get_blog_list() -> Result<String, std::io::Error> {
-    let markdown_dir = Path::new("./markdown");
-    
-    if !markdown_dir.exists() {
-        return Ok(String::from("<li>No markdown directory found</li>"));
-    }
-    
-    let mut categories: HashMap<String, Vec<String>> = HashMap::new();
-    
-    scan_directory(markdown_dir, "", &mut categories)?;
-    
-    if categories.is_empty() {
-        return Ok(String::from("<li>No markdown files found</li>"));
-    }
-    
-    let mut sorted_categories: Vec<_> = categories.into_iter().collect();
-    sorted_categories.sort_by(|a, b| a.0.cmp(&b.0));
-    
-    let mut html = String::new();
-    
-    for (category, mut posts) in sorted_categories {
-        // Sort posts within each category
-        posts.sort();
-        
-        let category_display = format_name(&category);
-        
-        html.push_str(&format!(
-            r#"<li class="category">
-                <div class="category-header" onclick="toggleCategory('{}')">{}</div>
-                <ul class="category-posts" id="category-{}">"#,
-            category, category_display, category
-        ));
-        
-        for post in posts {
-            let post_name = post.split('/').last().unwrap_or(&post);
-            let display_name = format_name(post_name);
-            
-            html.push_str(&format!(
-                r#"<li><a href="/{}" class="nav-link">{}</a></li>"#,
-                post, display_name
-            ));
-        }
-        
-        html.push_str("</ul></li>");
-    }
-    
-    Ok(html)
-}
+    // Split into sections at each `##`. Content before the first `##` goes into a
+    // section with an empty heading. The first `#` becomes the title if front matter has none.
+    let mut sections = vec![Section { heading: String::new(), body: String::new() }];
+    let mut body_events: Vec<Event> = Vec::new();
+    let mut heading: Option<(HeadingLevel, Vec<Event>)> = None;
+    let mut in_code_block = false;
 
-fn scan_directory(dir: &Path, relative_path: &str, categories: &mut HashMap<String, Vec<String>>) -> Result<(), std::io::Error> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let file_name = entry.file_name();
-        let file_name_str = file_name.to_string_lossy();
-        
-        if path.is_dir() {
-            // Recursively scan subdirectory
-            let new_relative_path = if relative_path.is_empty() {
-                file_name_str.to_string()
-            } else {
-                format!("{}/{}", relative_path, file_name_str)
-            };
-            scan_directory(&path, &new_relative_path, categories)?;
-        } else if path.is_file() {
-            if let Some(extension) = path.extension() {
-                if extension == "md" {
-                    if let Some(stem) = path.file_stem() {
-                        if let Some(stem_str) = stem.to_str() {
-                            let full_path = if relative_path.is_empty() {
-                                stem_str.to_string()
-                            } else {
-                                format!("{}/{}", relative_path, stem_str)
-                            };
-                            
-                            // Get the category (first part of the path or "General" if no subdirectory)
-                            let category = if relative_path.is_empty() {
-                                "General".to_string()
-                            } else {
-                                relative_path.split('/').next().unwrap_or("General").to_string()
-                            };
-                            
-                            categories
-                                .entry(category)
-                                .or_insert_with(Vec::new)
-                                .push(full_path);
-                        }
-                    }
-                }
+    for ev in Parser::new_ext(body, options) {
+        if let Some((_, buf)) = heading.as_mut() {
+            if !matches!(ev, Event::End(TagEnd::Heading(_))) {
+                buf.push(ev);
+                continue;
             }
+            let (level, buf) = heading.take().unwrap();
+            let mut text = String::new();
+            html::push_html(&mut text, buf.into_iter());
+            if level == HeadingLevel::H1 {
+                title = Some(text);
+            } else {
+                flush(&mut sections, &mut body_events);
+                sections.push(Section { heading: text, body: String::new() });
+            }
+            continue;
+        }
+        match &ev {
+            Event::Start(Tag::Heading { level, .. })
+                if *level == HeadingLevel::H2 || (*level == HeadingLevel::H1 && title.is_none()) =>
+            {
+                heading = Some((*level, Vec::new()));
+            }
+            Event::Start(Tag::CodeBlock(_)) => { in_code_block = true; body_events.push(ev) }
+            Event::End(TagEnd::CodeBlock) => { in_code_block = false; body_events.push(ev) }
+            Event::Text(t) if !in_code_block && (t.contains('^') || t.contains('~')) => {
+                body_events.push(Event::InlineHtml(super_sub_script(t).into()))
+            }
+            _ => body_events.push(ev),
         }
     }
-    Ok(())
+    flush(&mut sections, &mut body_events);
+    if sections[0].body.trim().is_empty() {
+        sections.remove(0);
+    }
+
+    Post {
+        id: id.to_string(),
+        title: title.unwrap_or_else(|| format_name(id.rsplit('/').next().unwrap_or(id))),
+        date,
+        tags,
+        sections,
+    }
+}
+
+fn flush<'a>(sections: &mut [Section], events: &mut Vec<Event<'a>>) {
+    let mut out = String::new();
+    html::push_html(&mut out, events.drain(..));
+    sections.last_mut().unwrap().body = out;
+}
+
+/// Parses an optional `---` front matter block of `key: value` lines.
+/// ponytail: flat `key: value` only (tags as `[a, b]` or `a, b`); swap in serde_yaml if posts need nested YAML.
+fn split_front_matter(md: &str) -> (Vec<(String, String)>, &str) {
+    let Some(rest) = md.strip_prefix("---\n").or_else(|| md.strip_prefix("---\r\n")) else {
+        return (Vec::new(), md);
+    };
+    let Some(end) = rest.find("\n---") else { return (Vec::new(), md) };
+    let fields = rest[..end]
+        .lines()
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string()))
+        .collect();
+    let body = rest[end + 4..].trim_start_matches(['\r', '\n']);
+    (fields, body)
 }
 
 fn format_name(name: &str) -> String {
@@ -185,20 +187,55 @@ fn format_name(name: &str) -> String {
         .join(" ")
 }
 
-fn process_super_sub_script(html: String) -> String {
-    // Handle superscript: ^text^ -> <sup>text</sup>
+/// `^text^` -> superscript, `~text~` -> subscript, applied to plain text only
+/// (not code or math). Returns HTML, so the text is escaped first.
+fn super_sub_script(text: &str) -> String {
+    let escaped = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let superscript_re = Regex::new(r"\^([^^]+)\^").unwrap();
-    let html = superscript_re.replace_all(&html, "<sup>$1</sup>");
-    
-    // Handle subscript: ~text~ -> <sub>text</sub>
-    // Use a simpler approach that won't conflict with strikethrough ~~text~~
-    // This matches single tildes with non-tilde content
+    let html = superscript_re.replace_all(&escaped, "<sup>$1</sup>");
+    // Single tildes only, so ~~strikethrough~~ is untouched.
     let subscript_re = Regex::new(r"~([^~\s]+)~").unwrap();
-    let html = subscript_re.replace_all(&html, |caps: &regex::Captures| {
-        let content = &caps[1];
-        // Only replace if it's not part of strikethrough (surrounded by double tildes)
-        format!("<sub>{}</sub>", content)
-    });
-    
-    html.to_string()
+    subscript_re.replace_all(&html, "<sub>$1</sub>").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn front_matter_and_sections() {
+        let md = "---\ntitle: Hello\ndate: 2026-03-05\ntags: [rust, \"web\"]\n---\nIntro $x^2$\n\n## One\nA\n\n## Two\nB\n";
+        let p = parse_post("dir/hello", md);
+        assert_eq!(p.title, "Hello");
+        assert_eq!(p.date, "2026-03-05");
+        assert_eq!(p.tags, ["rust", "web"]);
+        let headings: Vec<_> = p.sections.iter().map(|s| s.heading.as_str()).collect();
+        assert_eq!(headings, ["", "One", "Two"]);
+        assert!(p.sections[0].body.contains("class=\"math math-inline\""));
+        assert!(p.sections[2].body.contains("<p>B</p>"));
+    }
+
+    #[test]
+    fn super_sub_skips_math_and_code() {
+        let p = parse_post("x", "## S
+E = mc^2^ and H~2~O, $a^2 + b^2$
+
+```
+x^y^ ~z~
+```
+");
+        let body = &p.sections[0].body;
+        assert!(body.contains("mc<sup>2</sup>"), "{body}");
+        assert!(body.contains("H<sub>2</sub>O"), "{body}");
+        assert!(body.contains("a^2 + b^2"), "{body}");
+        assert!(body.contains("x^y^ ~z~"), "{body}");
+    }
+
+    #[test]
+    fn title_from_h1_or_filename() {
+        let p = parse_post("x", "# Big Title\n\n## Only\ntext\n");
+        assert_eq!(p.title, "Big Title");
+        assert_eq!(p.sections.len(), 1); // empty intro dropped
+        assert_eq!(parse_post("dsa/two_sum", "plain").title, "Two Sum");
+    }
 }
