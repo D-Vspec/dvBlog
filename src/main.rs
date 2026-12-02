@@ -1,12 +1,19 @@
 use std::fs;
 use std::path::Path;
-use axum::{Json, Router, extract::Path as UrlPath, http::StatusCode, routing::get};
+use axum::{Json, Router, extract::{Path as UrlPath, State}, http::StatusCode, routing::get};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd, TextMergeStream, html};
 use regex::Regex;
 use serde::Serialize;
 use tower_http::services::{ServeDir, ServeFile};
 
 const MARKDOWN_DIR: &str = "./markdown";
+const S3_PREFIX: &str = "posts/";
+
+/// Where posts are read from: S3 when `POSTS_BUCKET` is set (on Lambda), else `./markdown` on disk.
+#[derive(Clone)]
+struct Store {
+    s3: Option<(aws_sdk_s3::Client, String)>,
+}
 
 #[derive(Serialize, Debug)]
 struct Post {
@@ -25,13 +32,26 @@ struct Section {
 
 #[tokio::main]
 async fn main() {
+    let s3 = match std::env::var("POSTS_BUCKET") {
+        Ok(bucket) => {
+            let config = aws_config::load_from_env().await;
+            println!("Reading posts from s3://{bucket}/{S3_PREFIX}");
+            Some((aws_sdk_s3::Client::new(&config), bucket))
+        }
+        Err(_) => {
+            println!("Reading posts from {MARKDOWN_DIR}");
+            None
+        }
+    };
+
     let app = Router::new()
         .route("/api/posts", get(list_posts))
         .route("/api/posts/{*id}", get(get_post))
         // In production CloudFront routes /static/* to S3, so this only serves locally.
         .nest_service("/static", ServeDir::new("static"))
         // Like the old nginx `try_files $uri /index.html`: unknown paths load the SPA.
-        .fallback_service(ServeDir::new("frontend").fallback(ServeFile::new("frontend/index.html")));
+        .fallback_service(ServeDir::new("frontend").fallback(ServeFile::new("frontend/index.html")))
+        .with_state(Store { s3 });
 
     if std::env::var("AWS_LAMBDA_RUNTIME_API").is_ok() {
         lambda_http::run(app).await.expect("Lambda runtime failed");
@@ -42,20 +62,52 @@ async fn main() {
     }
 }
 
-async fn list_posts() -> Json<Vec<String>> {
+async fn list_posts(State(store): State<Store>) -> Result<Json<Vec<String>>, (StatusCode, &'static str)> {
     let mut ids = Vec::new();
-    collect_ids(Path::new(MARKDOWN_DIR), "", &mut ids);
+    match &store.s3 {
+        None => collect_ids(Path::new(MARKDOWN_DIR), "", &mut ids),
+        Some((client, bucket)) => {
+            let mut pages = client.list_objects_v2().bucket(bucket).prefix(S3_PREFIX).into_paginator().send();
+            while let Some(page) = pages.next().await {
+                let page = page.map_err(|e| {
+                    eprintln!("S3 list failed: {e:?}");
+                    (StatusCode::INTERNAL_SERVER_ERROR, "failed to list posts")
+                })?;
+                ids.extend(page.contents().iter().filter_map(|o| {
+                    o.key()?.strip_prefix(S3_PREFIX)?.strip_suffix(".md").map(String::from)
+                }));
+            }
+        }
+    }
     ids.sort();
-    Json(ids)
+    Ok(Json(ids))
 }
 
-async fn get_post(UrlPath(id): UrlPath<String>) -> Result<Json<Post>, (StatusCode, &'static str)> {
+async fn get_post(State(store): State<Store>, UrlPath(id): UrlPath<String>) -> Result<Json<Post>, (StatusCode, &'static str)> {
+    let not_found = (StatusCode::NOT_FOUND, "post not found");
     let id = id.trim_end_matches(".md");
     if id.is_empty() || id.contains("..") {
-        return Err((StatusCode::NOT_FOUND, "post not found"));
+        return Err(not_found);
     }
-    let md = fs::read_to_string(format!("{MARKDOWN_DIR}/{id}.md"))
-        .map_err(|_| (StatusCode::NOT_FOUND, "post not found"))?;
+    let md = match &store.s3 {
+        None => fs::read_to_string(format!("{MARKDOWN_DIR}/{id}.md")).map_err(|_| not_found)?,
+        Some((client, bucket)) => {
+            let obj = client.get_object().bucket(bucket).key(format!("{S3_PREFIX}{id}.md")).send().await;
+            let obj = match obj {
+                Ok(obj) => obj,
+                Err(e) if e.as_service_error().is_some_and(|e| e.is_no_such_key()) => return Err(not_found),
+                Err(e) => {
+                    eprintln!("S3 get {id} failed: {e:?}");
+                    return Err((StatusCode::INTERNAL_SERVER_ERROR, "failed to load post"));
+                }
+            };
+            let bytes = obj.body.collect().await.map_err(|e| {
+                eprintln!("S3 read {id} failed: {e:?}");
+                (StatusCode::INTERNAL_SERVER_ERROR, "failed to load post")
+            })?;
+            String::from_utf8_lossy(&bytes.into_bytes()).into_owned()
+        }
+    };
     Ok(Json(parse_post(id, &md)))
 }
 
