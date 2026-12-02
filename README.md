@@ -80,7 +80,7 @@ Intro text (shown before the first section).
 ...
 ```
 
-- **Post id and URL** = file path relative to `markdown/`, without `.md`. The sidebar shows the id.
+- **Post id and URL** = file path relative to `markdown/`, without `.md`. The sidebar shows the file name made readable (`aboutMe` → "About Me", `two_sum` → "Two Sum").
 - **Title**: front matter `title`, else the first `#` heading, else the file name (`_` and `-` become spaces, words capitalised).
 - **Sections**: the post is split at each `##` heading. Text before the first `##` is shown without a heading.
 - Front matter is flat `key: value` lines only (no nested YAML).
