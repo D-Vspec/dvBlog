@@ -20,6 +20,12 @@ Resources:
       Architectures: [arm64]
       MemorySize: 128
       Timeout: 10
+      Environment:
+        Variables:
+          POSTS_BUCKET: !Ref StaticBucket # posts are read from s3://<bucket>/posts/
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref StaticBucket
       # ponytail: public URL, reachable directly (bypasses CloudFront). Switch to AWS_IAM + Lambda OAC if that matters.
       FunctionUrlConfig:
         AuthType: NONE
@@ -42,7 +48,7 @@ Resources:
           - Effect: Allow
             Principal: { Service: cloudfront.amazonaws.com }
             Action: s3:GetObject
-            Resource: !Sub "${StaticBucket.Arn}/*"
+            Resource: !Sub "${StaticBucket.Arn}/static/*" # posts/ stays private (read by Lambda only)
             Condition:
               StringEquals:
                 AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
