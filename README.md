@@ -1,17 +1,18 @@
 # blog
 
-A small, fast markdown blog server written in Rust. Drop `.md` files into `markdown/` and they're served as styled HTML pages. The sidebar navigation is built automatically from the folder structure.
+A small, fast markdown blog written in Rust. Drop `.md` files into `markdown/`. A Rust API turns them into JSON, and a single-page frontend (`frontend/`) renders them in the browser.
 
 ## Features
 
-- **Zero-config content**: every `markdown/**/*.md` file becomes a page at `/<path-without-.md>`.
-- **Automatic sidebar**: posts are grouped into collapsible categories by their top-level folder. Top-level files go under **General**.
-- **GitHub-flavoured markdown**: tables, strikethrough, task lists and footnotes (via `pulldown-cmark`).
-- **Extra inline syntax**: `^text^` becomes <sup>superscript</sup> and `~text~` becomes <sub>subscript</sub>.
-- **Syntax highlighting** for code blocks, via highlight.js (loaded from a CDN).
-- **Table of contents** generated from page headings, with the current heading highlighted as you scroll.
-- **Responsive dark theme** with a mobile sidebar.
-- **Safe fallbacks**: `/`, unknown pages and paths containing `..` all redirect to `/default`.
+- **Zero-config content**: every `markdown/**/*.md` file is a post, opened at `/<path-without-.md>`.
+- **Sidebar with search**: lists every post, filtered as you type.
+- **Front matter**: optional `title`, `date` and `tags` at the top of a post; tags show in the top bar.
+- **Section navigation**: each `##` heading becomes a section in the right-hand nav, highlighted as you scroll.
+- **GitHub-flavoured markdown**: tables, strikethrough, task lists, footnotes and alerts (`> [!NOTE]`), via `pulldown-cmark`.
+- **Math**: `$inline$` and `$$display$$`, rendered with KaTeX.
+- **Extra inline syntax**: `^text^` becomes <sup>superscript</sup> and `~text~` becomes <sub>subscript</sub> (not inside code or math).
+- **Syntax highlighting** for code blocks, via highlight.js.
+- **About me page**: shown at `/` and from the ℹ button, loaded from `markdown/aboutMe.md`. If that file is missing, a welcome page is shown.
 - **Runs anywhere**: the same binary is a normal local server (`cargo run`) and an AWS Lambda function (`axum` + `lambda_http`).
 
 ## Quick start
@@ -26,7 +27,7 @@ cargo run --release
 
 Then open <http://localhost:8000>.
 
-The server reads `./markdown` and `./templates` relative to the **current working directory**, so run it from the repo root.
+The server reads `./markdown` and `./frontend` relative to the **current working directory**, so run it from the repo root.
 
 Files in `static/` are served at `/static/...` (for demo JS, WASM and images).
 
@@ -53,24 +54,37 @@ The infrastructure is in `template.yaml` (AWS SAM). It costs about $0 a month on
 ./deploy.sh
 ```
 
-This builds the Lambda package (binary + `markdown/` + `templates/`), deploys the stack and syncs `static/` to S3. New posts need a deploy because the markdown is packaged with the function.
+This builds the Lambda package (binary + `markdown/` + `frontend/`), deploys the stack and syncs `static/` to S3. New posts need a deploy because the markdown is packaged with the function.
 
 ## Writing posts
 
 ```
 markdown/
-├── default.md                      → /default (home page, required)
+├── aboutMe.md                       → shown at / and by the ℹ button
 ├── dsa/
-│   └── parenthesis.md              → /dsa/parenthesis       (category "Dsa")
+│   └── parenthesis.md               → /dsa/parenthesis
 └── Tech/
-    └── The_tech_behind_this_blog.md → /Tech/The_tech_behind_this_blog (category "Tech")
+    └── The_tech_behind_this_blog.md → /Tech/The_tech_behind_this_blog
 ```
 
-- **URL** = file path relative to `markdown/`, without `.md`.
-- **Page title** = file name with `_` replaced by spaces.
-- **Sidebar labels**: `_` and `-` become spaces, and each word is capitalised.
-- **Nesting**: only the first folder level sets the category. Deeper folders are listed under their top-level category.
-- `default.md` must exist. If it's missing, `/default` returns a 404 explaining that.
+A post can start with optional front matter:
+
+```markdown
+---
+title: Balanced parentheses
+date: 2026-03-05
+tags: [dsa, stacks]
+---
+Intro text (shown before the first section).
+
+## First section
+...
+```
+
+- **Post id and URL** = file path relative to `markdown/`, without `.md`. The sidebar shows the id.
+- **Title**: front matter `title`, else the first `#` heading, else the file name (`_` and `-` become spaces, words capitalised).
+- **Sections**: the post is split at each `##` heading. Text before the first `##` is shown without a heading.
+- Front matter is flat `key: value` lines only (no nested YAML).
 
 When running locally, content is read from disk on every request, so new or edited posts show up without a restart. On Lambda, posts are packaged with the function, so publishing needs `./deploy.sh`.
 
@@ -78,41 +92,24 @@ When running locally, content is read from disk on every request, so new or edit
 
 ```
 .
-├── src/main.rs              # HTTP server, routing, markdown rendering, sidebar generation
+├── src/main.rs              # HTTP server, posts API, markdown parsing (+ tests)
+├── frontend/                # Single-page app: index.html, app.js, style.css, config.js
 ├── static/                  # Demo assets, served from S3 at /static/*
-├── templates/
-│   ├── markdown.html        # Page template (styles and scripts are inlined)
-│   ├── styles/*.css         # Modular CSS (reference copy, not currently served)
-│   └── js/*.js              # Modular JS (reference copy, not currently served)
 ├── markdown/                # Blog content
 ├── template.yaml            # AWS SAM: Lambda, S3, CloudFront
 ├── deploy.sh                # Build + deploy + sync static assets
 └── Cargo.toml
 ```
 
-### Template placeholders
-
-`templates/markdown.html` is plain HTML. The server does simple string replacement on these placeholders:
-
-| Placeholder        | Replaced with                                  |
-|--------------------|------------------------------------------------|
-| `{{TITLE}}`        | Page title derived from the file name          |
-| `{{CONTENT}}`      | Rendered HTML of the markdown file             |
-| `{{BLOG_LIST}}`    | `<li>` entries for the sidebar navigation      |
-| `{{CURRENT_PAGE}}` | Request path, used to highlight the active link |
-
 ## How it works
 
 1. `axum` handles requests: locally on `0.0.0.0:8000`, or via `lambda_http` when running on Lambda (detected by the `AWS_LAMBDA_RUNTIME_API` env var).
-2. `/` redirects to `/default`. `/static/*` serves files from `static/` (on AWS, CloudFront sends these to S3 instead). Other paths are trimmed and checked for `..`.
-3. `markdown/<path>.md` is read and rendered by `pulldown-cmark`, with GFM extensions enabled.
-4. A regex pass adds the superscript and subscript syntax.
-5. `markdown/` is scanned recursively to build the categorised sidebar.
-6. The placeholders in the template are filled in, and the page is returned as `text/html`.
+2. `GET /api/posts` returns the list of post ids as JSON.
+3. `GET /api/posts/<id>` reads `markdown/<id>.md`, parses the front matter, renders the markdown with `pulldown-cmark` and splits it into sections at `##` headings. It returns `{ id, title, date, tags, sections: [{ heading, body }] }`, or 404 if the post doesn't exist or the id contains `..`.
+4. `/static/*` serves files from `static/` (on AWS, CloudFront sends these to S3 instead).
+5. Everything else is served from `frontend/`, falling back to `index.html` for unknown paths. `app.js` reads the post id from the URL and fetches it from the API (`BACKEND_URL` in `frontend/config.js`).
 
-If the file is missing, the server redirects to `/default`.
-
-For a full walkthrough, see the post [`markdown/Tech/The_tech_behind_this_blog.md`](markdown/Tech/The_tech_behind_this_blog.md).
+Run the tests with `cargo test`.
 
 ## Configuration
 
@@ -123,11 +120,11 @@ There's no config file yet. The values below are hard-coded:
 | Bind address (local) | `0.0.0.0:8000` | `src/main.rs`      |
 | Deploy profile, region, stack | `personal`, `ap-south-1`, `blog` | `deploy.sh` |
 | Content dir   | `./markdown`   | `src/main.rs`             |
-| Template      | `./templates/markdown.html` | `src/main.rs` |
-| Front-end tuning (scroll offset, breakpoints, feature flags) | `BlogConfig` | inline script in the template |
+| Frontend dir  | `./frontend`   | `src/main.rs`             |
+| API base URL used by the frontend | `/api` | `frontend/config.js` |
 
 ## Known limitations
 
-- Pages are rendered on every request, with no caching (CloudFront caching is disabled for pages so changes show up immediately).
+- Posts are parsed on every request, with no caching (CloudFront caching is disabled for the API and frontend so changes show up immediately).
+- Clicking a post in the sidebar doesn't change the URL, so the address bar only reflects the post you opened directly.
 - The Lambda function URL is public, so it can be called directly, bypassing CloudFront.
-- The subscript regex runs on the rendered HTML, so a `~word~` inside a code block is converted too.
