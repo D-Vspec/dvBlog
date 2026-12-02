@@ -26,9 +26,8 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub:
-                  - repo:D-Vspec/dvBlog:ref:refs/heads/main
-                  - repo:D-VSpec/dvBlog:ref:refs/heads/main
+                # This repo uses GitHub's immutable-ID subject format: owner@<id>/repo@<id>.
+                token.actions.githubusercontent.com:sub: repo:D-Vspec@66212501/dvBlog@1480639479:ref:refs/heads/main
       Policies:
         - PolicyName: deploy-blog
           PolicyDocument:
