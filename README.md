@@ -61,11 +61,9 @@ This builds the Lambda package (binary + `markdown/` + `frontend/`), deploys the
 
 ```
 markdown/
-├── aboutMe.md                       → shown at / and by the ℹ button
-├── dsa/
-│   └── parenthesis.md               → /dsa/parenthesis
-└── Tech/
-    └── The_tech_behind_this_blog.md → /Tech/The_tech_behind_this_blog
+├── aboutMe.md          → shown at / and by the ℹ button
+├── Tokenization.md     → /Tokenization
+└── <folder>/<post>.md  → /<folder>/<post>  (folders are optional)
 ```
 
 A post can start with optional front matter:
