@@ -62,11 +62,19 @@ overlay.addEventListener("click", closeSidebar);
 aboutMeBtn.addEventListener("click", () => loadAboutMe());
 leafeon.addEventListener("click", () => { loadAboutMe(); if (isMobile()) closeSidebar(); });
 
+// "aboutMe" -> "About Me", "dsa/two_sum" -> "Two Sum"
+function formatLabel(id) {
+  return id.split("/").pop()
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 function buildPostList(filenames) {
   postList.innerHTML = "";
   filenames.forEach((filename) => {
     const li = document.createElement("li");
-    li.textContent = filename;
+    li.textContent = formatLabel(filename);
     li.dataset.id = filename;
     li.addEventListener("click", () => {
       loadPost(filename);
