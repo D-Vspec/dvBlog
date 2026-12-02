@@ -13,7 +13,8 @@ A small, fast markdown blog written in Rust. Drop `.md` files into `markdown/`. 
 - **Extra inline syntax**: `^text^` becomes <sup>superscript</sup> and `~text~` becomes <sub>subscript</sub> (not inside code or math).
 - **Images**: put the file in `static/` and embed it Obsidian-style with `![[file.png]]` or `![[file.png|697]]` (width in px), or with normal markdown `![alt](/static/file.png)`.
 - **Syntax highlighting** for code blocks, via highlight.js.
-- **About me page**: shown at `/` and from the ℹ button, loaded from `markdown/aboutMe.md`. If that file is missing, a welcome page is shown.
+- **Home page**: `/` lists posts newest first, each with its date, title, excerpt and first image. Set `description` in the front matter to choose the excerpt; otherwise the start of the post is used.
+- **About me page**: opened from the ℹ button or the sidebar, loaded from `markdown/aboutMe.md`.
 - **Runs anywhere**: the same binary is a normal local server (`cargo run`) and an AWS Lambda function (`axum` + `lambda_http`).
 
 ## Quick start
@@ -70,7 +71,7 @@ Builds the Lambda package (binary + `frontend/`), deploys the stack, then runs `
 
 ```
 markdown/
-├── aboutMe.md          → shown at / and by the ℹ button
+├── aboutMe.md          → opened by the ℹ button (not listed on the home page)
 ├── Tokenization.md     → /Tokenization
 └── <folder>/<post>.md  → /<folder>/<post>  (folders are optional)
 ```
@@ -80,7 +81,8 @@ A post can start with optional front matter:
 ```markdown
 ---
 title: Balanced parentheses
-date: 2026-03-05
+date: 2026-03-05            # or Mar 05, 2026; used to order the home page
+description: One-line summary for the home page (optional)
 tags: [dsa, stacks]
 ---
 Intro text (shown before the first section).
@@ -113,7 +115,7 @@ Posts are read on every request (from disk locally, from S3 on Lambda), so new o
 ## How it works
 
 1. `axum` handles requests: locally on `0.0.0.0:8000`, or via `lambda_http` when running on Lambda (detected by the `AWS_LAMBDA_RUNTIME_API` env var).
-2. `GET /api/posts` returns the list of post ids as JSON, from `s3://<bucket>/posts/` when `POSTS_BUCKET` is set (on Lambda) or `./markdown` otherwise.
+2. `GET /api/posts` returns `[{ id, title, date, excerpt, image }]`, newest first, from `s3://<bucket>/posts/` when `POSTS_BUCKET` is set (on Lambda) or `./markdown` otherwise.
 3. `GET /api/posts/<id>` reads `<id>.md` from the same place, parses the front matter, renders the markdown with `pulldown-cmark` and splits it into sections at `##` headings. It returns `{ id, title, date, tags, sections: [{ heading, body }] }`, or 404 if the post doesn't exist or the id contains `..`.
 4. `/static/*` serves files from `static/` (on AWS, CloudFront sends these to S3 instead).
 5. Everything else is served from `frontend/`, falling back to `index.html` for unknown paths. `app.js` reads the post id from the URL and fetches it from the API (`BACKEND_URL` in `frontend/config.js`).
